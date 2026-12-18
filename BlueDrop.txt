@@ -1,7 +1,7 @@
 // Variables used by Scriptable.
 // icon-color: deep-blue; icon-glyph: arrow-down;
 // share-sheet-inputs: url, plain-text;
-// BlueDrop package v2.6.0
+// BlueDrop package v2.7.0
 function packageInfo(source){
  const body=String(source||'').replace(/^\uFEFF/,'').replace(/\r\n/g,'\n')
  const match=body.match(/^\/\/ BlueDrop package v(\d+\.\d+\.\d+)$/m)
@@ -189,12 +189,52 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px -apple-system,sans
 b{font-size:23px}em{color:var(--blue);font-style:normal}p,small{color:var(--sub);line-height:1.6}button{border:0;color:var(--ink);background:var(--panel);border-radius:12px;padding:10px 13px;font:inherit;margin-right:5px}
 main{display:grid;grid-template-columns:repeat(auto-fill,minmax(148px,1fr));gap:12px;padding:6px 16px 48px}
 label{position:relative;background:var(--panel);border-radius:16px;overflow:hidden}label:has(:checked){outline:3px solid var(--blue)}
-img,video{width:100%;height:155px;object-fit:contain;background:#809bc41a}input{position:absolute;top:6px;right:6px;width:23px;height:23px;accent-color:var(--blue)}span{display:block;padding:10px;font-weight:600}small{overflow-wrap:anywhere;font-weight:400}main{padding-bottom:195px}footer{position:fixed;bottom:0;left:0;right:0;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:var(--panel);z-index:4;box-shadow:0 -4px 24px #10294b15}footer button{margin:8px 0 0;background:var(--blue);color:white;width:100%;font-weight:600;padding:14px}button:disabled{opacity:.52}#msg{font-size:14px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere;max-height:110px;overflow:auto}progress{width:100%;accent-color:var(--blue)}body.busy main,body.busy header{pointer-events:none}</style>
+img,video{width:100%;height:155px;object-fit:contain;background:#809bc41a}input{position:absolute;top:6px;right:6px;width:23px;height:23px;accent-color:var(--blue)}span{display:block;padding:10px;font-weight:600}small{overflow-wrap:anywhere;font-weight:400}main{padding-bottom:195px}footer{position:fixed;bottom:0;left:0;right:0;padding:12px 16px calc(14px + env(safe-area-inset-bottom));background:var(--panel);z-index:4;box-shadow:0 -4px 24px #10294b15}footer button{margin:8px 0 0;background:var(--blue);color:white;width:100%;font-weight:600;padding:14px}button:disabled{opacity:.52}#msg{font-size:14px;line-height:1.5;white-space:pre-line;overflow-wrap:anywhere;max-height:110px;overflow:auto}progress{width:100%;accent-color:var(--blue)}body.busy main,body.busy header{pointer-events:none}#result{position:fixed;inset:0;background:rgba(8,21,44,.38);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);z-index:10;display:flex;overflow:auto;padding:20px 16px}
+#result article{margin:auto;box-sizing:border-box;width:min(100%,365px);padding:24px 18px 16px;border-radius:26px;background:var(--panel);text-align:center;box-shadow:0 16px 55px #06163533}
+#result h2{font-size:22px;margin:12px 0 5px}
+#result p{margin:0 0 19px;font-size:14px;overflow-wrap:anywhere;max-height:105px;overflow:auto}
+#result #how{margin:14px 4px 0;min-height:44px}
+.badge{margin:auto;display:grid;place-items:center;width:55px;height:55px;border-radius:50%;background:#E8F0FE;color:#2563EB;font-size:28px;font-weight:bold}
+#choices{display:grid;gap:10px}
+#choices button{margin:0;min-height:50px;border-radius:15px;font-size:16px;font-weight:600;background:#E8F0FE;color:#19438c;position:relative;padding:12px 22px}
+#choices #share{background:#2563EB;color:#fff;font-weight:700;box-shadow:0 5px 12px #2563eb24}
+#choices #cancel{background:#F2F3F5;color:#555e6d;font-weight:500}
+#choices [aria-pressed=true]{outline:2px solid var(--blue);outline-offset:2px}
+#choices [aria-pressed=true]:after{content:'✓';position:absolute;right:9px}
+@media(prefers-color-scheme:dark){#choices button,.badge{background:#213e69;color:#bcd8ff}#choices #cancel{background:#25344d;color:#ced8eb}.badge{color:#72b4ff}}
+</style>
 <header><b><em>↓</em> 拾光 <small id="n"></small></b><p><span id="tip"></span></p>
 <button onclick="selectType('图片')">全部图片</button><button onclick="selectType('视频')">全部视频</button><button onclick="selectType('')">清空</button></header><main></main><footer><div id="msg"></div><progress hidden></progress><button id="go" onclick="start()"></button></footer>
 <script>const items=${JSON.stringify(items).replace(/</g,"\\u003c")}, boxes=[]
 const shortcutMode=false,go=document.querySelector('#go'),msg=document.querySelector('#msg'),bar=document.querySelector('progress')
 document.querySelector('#tip').textContent=items.some(o=>o.type==='视频')?'勾选后点底部按钮，关闭前请等待下载完成。':'只找到图片，未找到视频。封面上的播放图标也可能是图片的一部分。'
+window.finish=(saved,total,photos,errors)=>{
+ const layer=document.createElement('section')
+ layer.id='result'
+ layer.innerHTML='<article role="dialog" aria-modal="true" aria-labelledby="resultTitle"><div class="badge"><svg width="32" height="32" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M6 16l7 7L26 9"/></svg></div><h2 id="resultTitle"></h2><p id="details"></p><div id="choices"></div><p id="how" role="status"></p></article>'
+ const find=s=>layer.querySelector(s)
+ find('h2').textContent=saved===total?'下载完成':'部分下载完成'
+ find('#details').textContent='已存入本机历史 '+saved+' / '+total+' 项'+(errors?' · '+errors:'')
+ if(errors)find('.badge').textContent='!'
+ const actions=[['share','分享原文件 / 存入相册','点左上角 × 打开系统分享菜单，再选「存储视频」或「存储图像」。']]
+ if(photos)actions.push(['album','直接存图片到相册','点左上角 × 导入图片，可能重新编码。'])
+ actions.push(['keep','仅保留在历史记录','已保留在本机。点左上角 × 返回。'],['cancel','取消','已取消分享。点左上角 × 返回，历史副本仍保留。'])
+ find('#how').textContent='选择操作后，点左上角 × 继续。'
+ for(const [id,label,hint] of actions){
+  const b=document.createElement('button')
+  b.id=id;b.textContent=label;b.setAttribute('aria-pressed','false')
+  b.onclick=()=>{
+   window.resultChoice=id
+   for(const t of layer.querySelectorAll('button'))t.setAttribute('aria-pressed',String(t===b))
+   find('#how').textContent=hint
+  }
+  find('#choices').append(b)
+ }
+ document.body.append(layer)
+ document.querySelectorAll('main,header,footer').forEach(e=>e.inert=true)
+ document.body.style.overflow='hidden'
+ return true
+}
 window.order=null
 window.display=(text,n,total)=>{msg.textContent=text;bar.hidden=false;bar.max=total;bar.value=n;go.textContent=n===total?'处理结束 · 点左上角 × 返回':'下载中，请保持此页打开'}
 function start(){
@@ -408,7 +448,7 @@ async function run(){
  let input=String(shortcut||args.urls?.[0]||args.plainTexts?.[0]||'')
  if(!input){
   try{if(await manageUpdates(true))return}catch(_){}
-  const a=new Alert();a.title='拾光 · 2.6.0';a.message='解析后自动记住原链接。脚本内下载的文件会保留在本机，占用手机空间，可在历史中删除。'
+  const a=new Alert();a.title='拾光 · 2.7.0';a.message='解析后自动记住原链接。脚本内下载的文件会保留在本机，占用手机空间，可在历史中删除。'
   a.addTextField('粘贴链接或分享文字');a.addAction('解析');a.addAction('历史记录');a.addAction('版本管理');a.addCancelAction('取消')
   const action=await a.presentAlert()
   if(action<0)return
@@ -489,13 +529,22 @@ async function run(){
   }catch(e){fail.push((i+1)+' · '+e.message)}
  }
  const summary='本机历史已保留 '+paths.length+' / '+chosen.length+' 项。'+(fail.length?'\n失败 '+fail.join('\n'):'')
- await show(summary+'\n点左上角 × 查看保存选项。',chosen.length)
+ const photos=chosen.every(o=>o.type==='图片')
+ let shown=false,choice=''
+ if(paths.length&&ui&&!closed){
+  const params=JSON.stringify([paths.length,chosen.length,photos,fail.join(' · ')]).replace(/</g,'\\u003c')
+  try{shown=await bounded('下载结果',2500,()=>ui.evaluateJavaScript('window.finish(...'+params+')',false))}catch(_){}
+ }
  if(dismiss)await dismiss
  if(!paths.length){await ask('下载失败',summary,['好']);return}
+ if(shown){
+  try{choice=await bounded('读取保存选项',3000,()=>ui.evaluateJavaScript('window.resultChoice || ""',false))}catch(_){}
+ }
+ if(choice==='keep'||choice==='cancel')return
  const actions=['分享原文件 / 存入相册','仅保留在历史记录']
- if(chosen.every(o=>o.type==='图片'))actions.unshift('直接存图片到相册（可能重新编码）')
- const labels=actions.map(a=>a.startsWith('分享原文件')?'⬇️  '+a:a)
- const next=actions[await ask('下载结果',summary+'\n视频请在分享菜单选「存储视频」。',labels)]
+ if(photos)actions.push('直接存图片到相册（可能重新编码）')
+ const next=choice==='share'?actions[0]:choice==='album'&&photos?actions[2]:
+   actions[await ask('下载结果',summary+'\n文件已保留在本机。',actions)]
  if(next?.startsWith('分享'))await ShareSheet.present(paths)
  if(next?.startsWith('直接')){
   let n=0
