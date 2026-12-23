@@ -1,16 +1,54 @@
 // Variables used by Scriptable.
 // icon-color: deep-blue; icon-glyph: arrow-down;
 // share-sheet-inputs: url, plain-text;
-// BlueDrop package v2.9.0
+// BlueDrop package v2.9.1
 function packageInfo(source){
  const body=String(source||'').replace(/^\uFEFF/,'').replace(/\r\n/g,'\n')
- const match=body.match(/^\/\/ BlueDrop package v(\d+\.\d+\.\d+)$/m)
+ const match=body.match(/^\/\/ BlueDrop package v(\d+\.\d+\.\d+(?:\.\d+)?)$/m)
  if(!match||!body.includes('function manageUpdates(')||!body.includes('function storage(')||!body.trimEnd().endsWith('Script.complete()'))throw Error('请选完整的 BlueDrop 2.6 或更新版本 TXT 文件。')
  return {version:match[1],body:body.slice(match.index)}
 }
 function compareVersions(a,b){
- const parts=b.split('.')
- return a.split('.').reduce((d,x,i)=>d||Number(x)-Number(parts[i]),0)
+ const left=a.split('.'),right=b.split('.')
+ for(let i=0;i<4;i++){
+  const diff=Number(left[i]||0)-Number(right[i]||0)
+  if(diff)return diff
+ }
+ return 0
+}
+async function versionMenu(options,repo){
+ const detail=repo?'更新源 '+repo+' · 每天首次手动打开时检查':'在线检查未开启。只安装可信来源的完整脚本。'
+ let choice=-1
+ try{
+  const table=new UITable()
+  const shade=(light,dark)=>Color.dynamic(new Color(light),new Color(dark))
+  const fg=shade('#142B4B','#E8F1FF'),sub=shade('#52667F','#B6C7DF')
+  function row(title,desc,bg,color,height,size,index){
+   const r=new UITableRow()
+   r.height=height;r.backgroundColor=bg
+   const cell=desc?r.addText(title,desc):r.addText(title)
+   cell.titleColor=color;cell.titleFont=Font.boldSystemFont(size)
+   if(desc){cell.subtitleColor=sub;cell.subtitleFont=Font.systemFont(13)}
+   cell.centerAligned()
+   if(index!==undefined){
+    r.dismissOnSelect=true
+    r.onSelect=()=>{choice=index}
+   }
+   table.addRow(r)
+  }
+  const base=shade('#F4F7FC','#101B30')
+  row('版本管理',repo||'在线检查未开启',base,fg,93,23)
+  options.forEach((title,i)=>{
+   const primary=title==='检查在线更新'
+   row(title,null,primary?new Color('#2563EB'):shade('#FFFFFF','#1B2B45'),primary?new Color('#FFFFFF'):fg,primary?72:55,primary?21:17,i)
+  })
+  row('取消',null,base,sub,58,16,-1)
+  await table.present(false)
+  return choice
+ }catch(_){
+  if(choice>=0)return choice
+  return ask('版本管理',detail,options.map(x=>x==='检查在线更新'?'🔵  检查在线更新':x))
+ }
 }
 async function manageUpdates(auto=false){
  const name=Script.name(),key='BlueDrop26.'+encodeURIComponent(name),local=FileManager.local()
@@ -18,8 +56,8 @@ async function manageUpdates(auto=false){
  const repo=Keychain.contains(key)?Keychain.get(key):''
  const last=key+'.last'
  if(auto&&(!repo||(Keychain.contains(last)&&Date.now()-Number(Keychain.get(last))<86400000)))return false
- const options=['从文件更新','恢复上一版',...(repo?['检查在线更新','关闭在线检查']:['设置 GitHub 更新源'])]
- const cmd=auto?'检查在线更新':options[await ask('版本管理',repo?'更新源 '+repo+' · 每天首次手动打开时检查':'在线检查未开启。只安装可信来源的完整脚本。',options)]
+ const options=[...(repo?['检查在线更新']:[]),'从文件更新','恢复上一版',repo?'关闭在线检查':'设置 GitHub 更新源']
+ const cmd=auto?'检查在线更新':options[await versionMenu(options,repo)]
  if(!cmd)return false
  if(cmd==='关闭在线检查'){Keychain.remove(key);return false}
  if(cmd==='设置 GitHub 更新源'){
@@ -143,9 +181,41 @@ function scan(){
   return [...list.values()]
   }
  }
- if(/(^|\.)(rednote|xiaohongshu)\.com$/i.test(location.hostname)){
-  const note=window.__INITIAL_STATE__?.noteData?.data?.noteData
-  const streams=note?.video?.media?.stream
+ const rednote=/(^|\.)(rednote|xiaohongshu)\.com$/i.test(location.hostname)
+ if(rednote){
+  // Only the active note can supply the original. A feed may also contain related posts.
+  const noteId=location.pathname.match(/\/(?:item|explore|notes)\/([a-f0-9]{24})(?:\/|$)/i)?.[1]
+  function activeNote(state){
+   const mobile=state?.noteData?.data?.noteData
+   const id=noteId||state?.note?.firstNoteId
+   const desktop=id&&state?.note?.noteDetailMap?.[id]?.note
+   return [mobile,desktop].find(n=>n&&(!id||!n.noteId||n.noteId===id))
+  }
+  let note=activeNote(window.__INITIAL_STATE__)
+  if(!note?.video?.consumer?.originVideoKey){
+   for(const script of all('script:not([src])')){
+    const raw=script.textContent.trim().match(/^window\.__INITIAL_STATE__\s*=\s*([\s\S]+?);?$/)
+    if(!raw)continue
+    try{
+     const parsed=activeNote(JSON.parse(raw[1].replace(/"(?:\\.|[^"\\])*"|\bundefined\b/g,s=>s==='undefined'?'null':s)))
+     if(parsed?.video?.consumer?.originVideoKey||!note||
+        (parsed?.imageList?.length&&!note.imageList?.length&&!note.video))note=parsed
+    }catch(_){}
+    if(note?.video?.consumer?.originVideoKey)break
+   }
+  }
+  const video=note?.video,streams=video?.media?.stream
+  let info=video?.mediaV2
+  if(typeof info==='string'){try{info=JSON.parse(info)}catch(_){info=null}}
+  const meta=info?.video,base=video?.media?.video
+  if([meta?.drm_type,meta?.drmType,base?.drmType,base?.drm_type].some(n=>n!=null&&Number(n)!==0))return []
+  const key=video?.consumer?.originVideoKey
+  if(typeof key==='string'&&/^(?:pre_post|spectrum)\/[a-zA-Z0-9_-]{12,160}(?:\.(?:mp4|mov|m4v))?$/.test(key)){
+   const dims=[Number(meta?.width||base?.width),Number(meta?.height||base?.height)]
+   const resolution=dims.every(n=>Number.isInteger(n)&&n>0&&n<=32768)?dims.join(' × '):''
+   const urls=['bd','qc'].map(cdn=>'https://sns-video-'+cdn+'.xhscdn.com/'+key)
+   return [{url:urls[0],backups:[urls[1]],type:'视频',label:['小红书 · 原片',resolution].filter(Boolean).join(' · '),preferred:true,xhsOriginal:true,resolution}]
+  }
   const clean=raw=>{
    try{
     const u=new URL(raw,location.href)
@@ -159,11 +229,51 @@ function scan(){
   const best=options[0]
   if(best){
    const urls=[...new Set([best.masterUrl,...(Array.isArray(best.backupUrls)?best.backupUrls:[])].map(clean).filter(Boolean))]
-   const label=['小红书 · 相册优先',best.width&&best.height&&best.width+' × '+best.height,best.fps&&best.fps+' fps',best.size&&(best.size/1048576).toFixed(1)+' MB'].filter(Boolean).join(' · ')
-   return [{url:urls[0],type:'视频',label,preferred:true,backups:urls.slice(1,3)}]
+   const label=['分享版 · 可能含水印',best.width&&best.height&&best.width+' × '+best.height,best.fps&&best.fps+' fps',best.size&&(best.size/1048576).toFixed(1)+' MB'].filter(Boolean).join(' · ')
+   return [{url:urls[0],type:'视频',label,xhsShare:true,backups:urls.slice(1,3)}]
   }
+  // Use the active album in post order. H5_DTL and H5_PRV can already contain logos.
+  if(note?.type!=='video'&&!video?.media&&Array.isArray(note?.imageList)&&note.imageList.length){
+   const album=new Map()
+   const validKey=s=>typeof s==='string'&&/^(?:(?:spectrum|notes_pre_post|pre_post)\/)?[a-zA-Z0-9_-]{20,128}$/.test(s)
+   function trustedImage(raw){
+    if(typeof raw!=='string'||!raw)return null
+    try{
+     const u=new URL(raw,location.href)
+     if(!/^https?:$/.test(u.protocol)||u.username||u.password||u.port)return null
+     if(!/(^|\.)(rednotecdn|xhscdn)\.com$/i.test(u.hostname)&&u.hostname!=='ci.xiaohongshu.com')return null
+     u.protocol='https:'
+     return u
+    }catch(_){return null}
+   }
+   for(const img of note.imageList.slice(0,100)){
+    if(!img)continue
+    const variants=Array.isArray(img.infoList)?img.infoList:[]
+    const links=[img.urlOriginal,img.urlDefault,img.url,...variants.map(t=>t?.url)].map(trustedImage).filter(Boolean)
+    let id=img.fileId
+    if(!validKey(id)){
+     for(const link of links){
+      const match=link.pathname.split('!')[0].match(/\/((?:spectrum|notes_pre_post|pre_post)\/[a-zA-Z0-9_-]{20,128})$/)
+      if(match){id=match[1];break}
+     }
+    }
+    if(validKey(id)){
+     const base='https://ci.xiaohongshu.com/'+id
+     const dims=[Number(img.width),Number(img.height)]
+     const resolution=dims.every(n=>Number.isInteger(n)&&n>0&&n<=32768)?dims.join(' × '):''
+     const label=['高清 JPG',resolution].filter(Boolean).join(' · ')
+     album.set(id,{type:'图片',label,preferred:true,xhsPhoto:true,resolution,
+      url:base+'?imageView2/2/format/jpg/q/100',backups:[base+'?imageMogr2/format/jpg/quality/100']})
+    }else if(links.length){
+     const url=links[0].href
+     album.set(url,{url,type:'图片',label:'网页配图 · 可能含水印',xhsShare:true})
+    }
+   }
+   return [...album.values()]
+  }
+  if(noteId&&!note&&window.__INITIAL_STATE__?.note?.noteDetailMap)return []
  }
- for(const n of Object.values(window.__INITIAL_STATE__?.note?.noteDetailMap||{})){
+ if(!rednote)for(const n of Object.values(window.__INITIAL_STATE__?.note?.noteDetailMap||{})){
   const note=n?.note
   for(const i of note?.imageList||[])pic(i.urlOriginal||i.infoList?.find(t=>t.imageScene==='WB_DFT')?.url||i.urlDefault||i.url,'笔记配图')
   const streams=note?.video?.media?.stream
@@ -202,6 +312,10 @@ function scan(){
   pic(big||src[0]||i.dataset.src||i.currentSrc||i.src,big?'原图候选':src[0]?'最大候选 '+(src[1]||''):i.naturalWidth?i.naturalWidth+' × '+i.naturalHeight:'网页配图')
  }
  for(const r of performance.getEntriesByType('resource'))if(/\.(mp4|mov|webm)(\?|$)/i.test(r.name))vid(r.name,'加载的视频')
+ if(rednote)for(const o of list.values()){
+  o.xhsShare=true;o.preferred=false
+  o.label=o.type==='视频'?'网页播放版 · 可能含水印':'网页配图 · 可能含水印'
+ }
  return [...list.values()].sort((a,b)=>Number(b.type==='视频')-Number(a.type==='视频'))
 }
 async function ask(title,msg,opts=[],field=false){
@@ -239,7 +353,30 @@ img,video{width:100%;height:155px;object-fit:contain;background:#809bc41a}input{
 const shortcutMode=false,go=document.querySelector('#go'),msg=document.querySelector('#msg'),bar=document.querySelector('progress')
 document.querySelector('#tip').textContent=items.some(o=>o.type==='视频')?'勾选后点底部按钮，关闭前请等待下载完成。':'只找到图片，未找到视频。封面上的播放图标也可能是图片的一部分。'
 const hasHD=items.some(o=>o.hd)
-if(items.some(x=>x.archive))document.querySelector('#tip').textContent=items.some(x=>x.preferred)?'已优先选择适合相册的版本。仅存文件的版本可能更清晰，但相册可能无法播放。':'只找到适合存到「文件」的版本。需要保存原文件时请手动勾选。'
+if(items.some(o=>o.xhsPhoto||(o.xhsShare&&o.type==='图片'))){
+ const total=items.filter(o=>o.xhsPhoto).length
+ document.querySelector('#tip').textContent=total===items.length?'已按笔记顺序选好高清图片，点勾可取消单张。':
+  '标有「可能含水印」的网页配图默认不选，需要时可逐张勾选。'
+ const buttons=document.querySelectorAll('header button')
+ buttons[0].textContent='全选高清图'
+ buttons[0].hidden=!total
+ buttons[1].hidden=!items.some(o=>o.type==='视频')
+}else if(items.length===1&&items[0].douyin){
+ document.querySelector('#tip').textContent='已选抖音公开视频，跳过带平台水印的分享版。画面自带的署名会保留。'
+}else if(items.length===1&&items[0].xhsOriginal){
+ document.querySelector('#tip').textContent='已选择笔记原片。文件可能较大，下载时请保持页面打开。原片可能保留拍摄信息。'
+ if(!shortcutMode){
+  const copy=document.createElement('button')
+  copy.id='copyOriginal';copy.textContent='复制原片链接'
+  copy.onclick=()=>{
+   if(window.order)return
+   window.order=['copyOriginal'];document.body.classList.add('busy');go.disabled=true
+   msg.textContent='正在复制…';go.textContent='请稍候'
+  }
+  document.querySelector('header').append(copy)
+ }
+}else if(items.some(x=>x.xhsShare))document.querySelector('#tip').textContent='没有找到公开原片，播放版可能含小红书水印。接受这个版本时再勾选视频。'
+else if(items.some(x=>x.archive))document.querySelector('#tip').textContent=items.some(x=>x.preferred)?'已优先选择适合相册的版本。仅存文件的版本可能更清晰，但相册可能无法播放。':'只找到适合存到「文件」的版本。需要保存原文件时请手动勾选。'
 else if(hasHD)document.querySelector('#tip').textContent='已优先选择适合相册的版本。预览可能使用单文件版本。'
 window.finish=(saved,total,photos,errors,archive)=>{clearInterval(ticker);
  const layer=document.createElement('section')
@@ -284,13 +421,24 @@ function update(){window.chosen=boxes.flatMap((b,i)=>b.checked?[i]:[]);document.
  go.textContent=(shortcutMode?'交给快捷指令':'下载'+(types.length===1?types[0]:'所选'))+' · '+chosen.length+' 项'
  msg.textContent=!chosen.length?'请先勾选图片或视频':'先下载到本机历史，完成后可另存相册。'
 }
-function selectType(t){boxes.forEach((b,i)=>b.checked=items[i].type===t);update()}
+function selectType(t){boxes.forEach((b,i)=>b.checked=items[i].type===t&&!(t==='图片'&&items[i].xhsShare));update()}
 items.forEach((o,i)=>{
  const l=document.createElement('label'),b=document.createElement('input'),v=document.createElement(o.type==='图片'?'img':'video')
  v.preload='none';v.controls=true;v.playsInline=true;v.loading='lazy';setTimeout(()=>{v.src=o.hd?(items.find(x=>!x.hd&&x.type==='视频')?.url||o.url):o.url},100)
- b.type='checkbox';b.checked=!o.archive&&(!!o.preferred||(items.length===1&&!/封面|分享配图/.test(o.label)));b.onchange=update;boxes.push(b)
+ b.type='checkbox';b.checked=!o.archive&&!o.xhsShare&&(!!o.preferred||(items.length===1&&!/封面|分享配图/.test(o.label)));b.onchange=update;boxes.push(b)
  const s=document.createElement('span'),d=document.createElement('small')
+ if(o.douyin){
+  v.preload='metadata'
+  v.onloadedmetadata=()=>{
+   if(v.videoWidth&&v.videoHeight)d.textContent='抖音 · 预览 '+v.videoWidth+' × '+v.videoHeight
+  }
+ }
  s.textContent=o.type+' '+(i+1);d.textContent=o.label+' · '+new URL(o.url).hostname;s.append(document.createElement('br'),d);l.append(v,b,s);document.querySelector('main').append(l)
+ if(o.xhsPhoto){
+  d.textContent=o.label
+  v.onload=()=>{if(v.naturalWidth&&v.naturalHeight)d.textContent='高清 JPG · '+v.naturalWidth+' × '+v.naturalHeight}
+  v.onerror=()=>{if(o.backups?.[0]&&v.src!==o.backups[0])v.src=o.backups[0];else d.textContent='暂时无法预览 · 可重试下载'}
+ }
 });update()</script>`
 }
 async function bounded(label,ms,fn){
@@ -385,7 +533,54 @@ async function xPost(id,kind,index){
  if(!result.length)throw Error('未取得这条 X 帖子的公开媒体。请确认原帖可公开查看，或尝试电脑视频模式。')
  return result
 }
+const douyinAgent='Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1'
+function douyinLink(url){
+ if(!/^https?:\/\/(?:(?:www|m|v)\.)?(?:ies)?douyin\.com\//i.test(url))return null
+ const id=url.match(/^https?:\/\/[^/]+\/(?:share\/)?video\/(\d{15,22})(?:[/?#]|$)/i)?.[1]||
+  url.split('#')[0].match(/[?&]modal_id=(\d{15,22})(?:&|$)/i)?.[1]
+ if(id)return {id,url:'https://www.iesdouyin.com/share/video/'+id+'/'}
+ const code=url.match(/^https?:\/\/v\.douyin\.com\/([A-Za-z0-9_-]{5,48})(?:[/?#]|$)/i)?.[1]
+ return code?{url:'https://v.douyin.com/'+code+'/'}:null
+}
+function douyinFile(html,id){
+ // Read public metadata as JSON. Never run scripts from the share page.
+ const raw=html.match(/\bwindow\._ROUTER_DATA\s*=\s*([\s\S]*?)\s*;?\s*<\/script>/i)
+ let data
+ try{data=raw&&JSON.parse(raw[1]).loaderData}catch(_){return null}
+ const page=data?.['video_(id)/page']
+ const wanted=id||page?.itemId
+ if(typeof wanted!=='string'||!/^\d{15,22}$/.test(wanted)||page?.itemId&&page.itemId!==wanted)return null
+ const result=page?.videoInfoRes
+ if(!Array.isArray(result?.item_list)||Number(result.status_code||0)!==0)return null
+ const post=result.item_list.find(item=>item?.aweme_id===wanted)
+ const video=post?.video
+ if(!video||post.images?.length||video.is_drm||video.drm_type||video.is_encrypt)return null
+ const key=video.play_addr?.uri
+ if(typeof key!=='string'||!/^v[\w-]{12,80}$/.test(key))return null
+ // The share link can be a playwm file with an extra end card. Keep it out of retries.
+ // A requested quality is only a preference. The preview reports actual dimensions.
+ const play=(host,quality)=>'https://'+host+'/aweme/v1/play/?video_id='+key+'&ratio='+quality+'&line=0'
+ return {type:'视频',label:'抖音 · 高清优先',douyin:true,preferred:true,
+  url:play('aweme.snssdk.com','2160p'),backups:[play('www.iesdouyin.com','1080p')],
+  origin:'https://www.douyin.com/video/'+wanted}
+}
+async function douyinPost(link){
+ const request=new Request(link.url)
+ request.headers={'User-Agent':douyinAgent}
+ request.timeoutInterval=12
+ const html=await bounded('读取抖音作品',14000,()=>request.loadString())
+ const final=request.response?.url||link.url
+ if(request.response?.statusCode!==200||!/^https:\/\/(?:(?:www|m|v)\.)?(?:ies)?douyin\.com\//i.test(final))throw Error('抖音作品暂时打不开，请检查分享链接。')
+ if(!link.id&&/^https:\/\/[^/]+\/(?:share\/)?(?:slides|note)\/\d+/i.test(final))return readPage(final)
+ const id=douyinLink(final)?.id
+ if(link.id&&id&&link.id!==id)throw Error('抖音跳转到了其他作品，已停止。')
+ const file=douyinFile(html,link.id||id)
+ if(!file)throw Error('没有找到这条抖音的公开播放源。为避免下载带水印的分享版，已停止。')
+ return [file]
+}
 async function resolveMedia(url){
+ const dy=douyinLink(url)
+ if(dy)return douyinPost(dy)
  const x=url.match(/^https?:\/\/(?:(?:www|mobile|m)\.)?(?:x|twitter)\.com\/(?:[\w]+|i\/web)\/status(?:es)?\/(\d+)(?:\/(video|photo)\/(\d+))?\/?(?:[?#]|$)/i)
  if(x)return xPost(x[1],x[2]?.toLowerCase(),x[3])
  if(!/^https?:\/\/(?:www\.|m\.)?threads\.(?:com|net)\//i.test(url))return instagramVideo(url)
@@ -716,7 +911,7 @@ async function run(){
  let input=String(shortcut||args.urls?.[0]||args.plainTexts?.[0]||'')
  if(!input){
   try{if(await manageUpdates(true))return}catch(_){}
-  const a=new Alert();a.title='拾光 · 2.9.0';a.message='解析后自动记住原链接。脚本内下载的文件会保留在本机，占用手机空间，可在历史中删除。'
+  const a=new Alert();a.title='拾光 · 2.9.1';a.message='解析后自动记住原链接。脚本内下载的文件会保留在本机，占用手机空间，可在历史中删除。'
   a.addTextField('粘贴链接或分享文字');a.addAction('解析');a.addAction('历史记录');a.addAction('版本管理');a.addCancelAction('取消')
   const action=await a.presentAlert()
   if(action<0)return
@@ -732,11 +927,12 @@ async function run(){
  }
  const ext=url.split(/[?#]/)[0].match(/\.(mp4|mov|m4v|webm|png|jpe?g|webp|heic|gif|avif)$/i)
  let items=[],ui,dismiss,closed=false
+ const isDouyin=!!douyinLink(url)
  const progressPage=(error='')=>{
   const detail=String(error).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;')
   return `<meta name="viewport" content="width=device-width,initial-scale=1"><style>
   body{font:17px -apple-system,sans-serif;color:#132948;background:#eef4fc;margin:0;padding:15vh 24px}section{background:white;padding:24px;border-radius:22px}b{color:#2563eb}p{line-height:1.6;overflow-wrap:anywhere}small{opacity:.75;line-height:1.6}progress{width:100%;accent-color:#2563eb}@media(prefers-color-scheme:dark){body{background:#0b172b;color:#eaf2ff}section{background:#16294a}b{color:#80b5ff}}</style>
-  <section><b>↓ 拾光 · Instagram</b>${detail?'<h2>解析未完成</h2><p>'+detail+'</p><small>点左上角 × 关闭。复制原帖链接，在 Scriptable 里打开 BlueDrop 重试。</small>':'<h2>正在读取视频地址</h2><progress></progress><p id="clock">已等待 0 秒</p><small>解析最多等待 20 秒。点左上角 × 可取消。</small><script>const startTime=Date.now();setInterval(()=>{document.querySelector("#clock").textContent="已等待 "+Math.floor((Date.now()-startTime)/1000)+" 秒"},1000)</script>'}</section>`
+  <section><b>↓ 拾光 · ${isDouyin?'抖音':'Instagram'}</b>${detail?'<h2>解析未完成</h2><p>'+detail+'</p><small>点左上角 × 关闭。复制原帖链接，在 Scriptable 里打开 BlueDrop 重试。</small>':'<h2>正在读取视频地址</h2><progress></progress><p id="clock">已等待 0 秒</p><small>解析最多等待 20 秒。点左上角 × 可取消。</small><script>const startTime=Date.now();setInterval(()=>{document.querySelector("#clock").textContent="已等待 "+Math.floor((Date.now()-startTime)/1000)+" 秒"},1000)</script>'}</section>`
  }
  if(ext)items=[{url,type:/mp4|mov|m4v|webm/i.test(ext[1])?'视频':'图片',label:'文件直链'}]
  else{
@@ -750,12 +946,12 @@ async function run(){
    if(result.error)throw Error(result.error)
    items=result.files.map(f=>({url:base+'/'+f.path,type:f.type,label:f.size}))
   }else{
-   if(!shortcut&&/^https?:\/\/(?:[\w-]+\.)?instagram\.com\/(?:[\w.]+\/)?reels?\/[\w-]+/i.test(url)){
+   if(!shortcut&&(isDouyin||/^https?:\/\/(?:[\w-]+\.)?instagram\.com\/(?:[\w.]+\/)?reels?\/[\w-]+/i.test(url))){
     ui=new WebView()
     await bounded('显示解析状态',4000,()=>ui.loadHTML(progressPage()))
     dismiss=ui.present().then(()=>{closed=true;return []})
     try{
-     items=await Promise.race([dismiss,bounded('IG 解析',20000,()=>resolveMedia(url))])
+     items=await Promise.race([dismiss,bounded(isDouyin?'抖音解析':'IG 解析',20000,()=>resolveMedia(url))])
      if(closed)return
      if(!items?.length)throw Error('没有找到公开的视频地址。')
     }catch(e){
@@ -772,7 +968,7 @@ async function run(){
  const hdMode=items.some(o=>o.hd||o.archive)
  if(hdMode&&shortcut)throw Error('此版本需要合并音轨或手动选择。请直接运行 BlueDrop 并粘贴原帖链接，或从分享菜单用 Run Script。')
  const record=db.create(items[0].origin||url,items.length,'仅链接')
- const automatic=shortcut&&items.length===1&&!/封面|分享配图/.test(items[0].label)
+ const automatic=shortcut&&items.length===1&&!items[0].xhsShare&&!/封面|分享配图/.test(items[0].label)
  let chosen=items
  if(!automatic){
   if(!ui)ui=new WebView()
@@ -793,6 +989,13 @@ async function run(){
    indices=await bounded('读取勾选结果',4000,()=>ui.evaluateJavaScript('window.order || []',false))
   }
   if(!indices?.length)return
+  if(indices[0]==='copyOriginal'&&items.length===1&&items[0].xhsOriginal){
+   Pasteboard.copyString(items[0].url)
+   record.stage='仅链接 · 已复制原片地址';db.save(record)
+   await show('已复制原片链接。可以粘贴到 Safari 打开，尚未保存文件。',1)
+   if(dismiss)await dismiss
+   return
+  }
   chosen=indices.map(i=>items[i])
  }
  record.count=chosen.length;db.save(record)
@@ -806,21 +1009,33 @@ async function run(){
  for(const [i,o] of chosen.entries()){
   await show('正在下载第 '+(i+1)+' / '+chosen.length+' 项 · '+o.type+'，请勿退出。',i)
   try{
-   let data,mime
+   let data,mime,expected=0
    if(o.hd){
     data=await downloadPair(o,show,i);mime='video/mp4'
    }else{
    for(const [attempt,addr] of [o.url,...(o.backups||[])].entries()){
-    if(attempt)await show('重试同画质备用地址 '+attempt,i)
+    if(attempt)await show(o.douyin?'正在尝试抖音备用播放地址':'重试同画质备用地址 '+attempt,i)
     try{
-   const r=new Request(addr);r.timeoutInterval=180
-   data=await bounded('下载文件',180000,()=>r.load());mime=(r.response.mimeType||'').toLowerCase()
+   const r=new Request(addr);r.timeoutInterval=o.xhsPhoto?20:o.xhsOriginal?360:180
+   if(o.douyin)r.headers={'User-Agent':douyinAgent,'Referer':'https://www.iesdouyin.com/'}
+   data=await bounded('下载文件',r.timeoutInterval*1000,()=>r.load());mime=(r.response.mimeType||'').toLowerCase()
    if((o.type==='视频'&&mime.startsWith('image/'))||(o.type==='图片'&&mime.startsWith('video/')))throw Error('文件类型与预览不符')
    if(r.response.statusCode===206)throw Error('源站只返回部分文件')
    if(r.response.statusCode>=400||/html|json|text\//.test(mime))throw Error('源站未返回媒体文件')
    if(!/^(image|video)\//.test(mime)&&mime&&!mime.includes('octet-stream'))throw Error('未返回媒体文件')
+   if(o.xhsPhoto){
+    if(r.response.statusCode!==200||!/^image\/jpe?g$/.test(mime)||r.response.url&&
+       !/^https:\/\/ci\.xiaohongshu\.com\//i.test(r.response.url))throw Error('高清图片暂不可用，未切换到分享图')
+    const h=r.response.headers||{}
+    expected=Number(h['Content-Length']||h['content-length'])||0
+   }else if(o.xhsOriginal||o.douyin){
+    if(o.douyin&&/\/playwm(?:[/?#]|$)|[?&]logo_name=/i.test(r.response.url||''))throw Error('抖音返回了分享版，已跳过')
+    if(r.response.statusCode!==200||!(/^(video\/(mp4|quicktime|x-m4v)|application\/octet-stream)$/i.test(mime)))throw Error('视频暂时不可用')
+    const headers=r.response.headers||{}
+    expected=Number(headers['Content-Length']||headers['content-length'])||0
+   }
      break
-    }catch(err){if(attempt>=(o.backups||[]).length)throw err}
+    }catch(err){data=null;if(attempt>=(o.backups||[]).length)throw err}
    }
    }
     const suffix=({'video/quicktime':'mov','image/jpeg':'jpg','video/x-m4v':'m4v'})[mime]||mime.match(/^(?:image|video)\/(jpg|png|gif|webp|avif|heic|mp4|webm)$/)?.[1]||o.url.split('?')[0].match(/\.(\w{2,5})$/)?.[1]||(o.type==='图片'?'jpg':'mp4')
@@ -828,11 +1043,24 @@ async function run(){
     const path=db.path(record.id,name)
     fm.write(path,data)
     if(!fm.fileExists(path))throw Error('本机文件写入失败')
+    if(o.xhsOriginal||o.douyin||o.xhsPhoto){
+     // Scriptable reports kilobytes, Content-Length is in bytes. Allow for rounding.
+     const kb=fm.fileSize(path)
+     if(!(kb>0)||(expected>0&&kb!==expected&&![1000,1024].some(unit=>Math.abs(kb-expected/unit)<=1))){
+      fm.remove(path)
+      throw Error(o.type+'没有下载完整，请重新解析')
+     }
+     record.quality=o.xhsPhoto?'高清 JPG':o.douyin?'抖音播放版':['原片',o.resolution].filter(Boolean).join(' · ')
+    }else if(o.xhsShare)record.quality='分享版 · 可能含水印'
     if(o.hd)record.quality=o.v.width+' × '+o.v.height
     record.files.push(name);db.save(record);paths.push(path)
   }catch(e){fail.push((i+1)+' · '+e.message)}
  }
- if(!paths.length){record.stage='仅链接 · '+fail.join(' ');db.save(record)}
+ if(!paths.length){
+  record.stage='仅链接 · '+fail.join(' ');db.save(record)
+  const hint=chosen[0]?.xhsOriginal?'原片下载失败，未切换到分享版。':'下载失败。'
+  await show(hint+' '+fail.join(' '),chosen.length)
+ }
  const summary='本机历史已保留 '+paths.length+' / '+chosen.length+' 项。'+(fail.length?'\n失败 '+fail.join('\n'):'')
  const photos=chosen.every(o=>o.type==='图片')
  let shown=false,choice=''
